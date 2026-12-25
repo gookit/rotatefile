@@ -1,6 +1,7 @@
 package rotatefile_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -181,5 +182,54 @@ func TestWriter_Compress(t *testing.T) {
 		files := fsutil.Glob(internal.BuildGlobPattern(logfile))
 		assert.Lt(t, 2, len(files))
 		dump.P(files)
+	})
+}
+
+func TestWriter_Clean_otherFiles(t *testing.T) {
+	own := []string{
+		"app.20260101.log", "app.20260101_1500.log", "app.26010115_894136.log",
+		"app.20260101_1500_894136.log", "app.20260101.log.gz", "app.log.20260101",
+	}
+	others := []string{"app-access.log", "app.access.log", "app.access.20260101.log", "app2.log", "application.log", "app_config.yaml"}
+
+	newWriter := func(t *testing.T, fn rotatefile.ConfigFn) (string, *rotatefile.Writer) {
+		dir := t.TempDir()
+		old := time.Now().Add(-48 * time.Hour)
+		for i, name := range append(append([]string{}, own...), others...) {
+			path := filepath.Join(dir, name)
+			assert.NoErr(t, os.WriteFile(path, []byte(name), 0644))
+			mtime := old.Add(time.Duration(i) * time.Minute)
+			assert.NoErr(t, os.Chtimes(path, mtime, mtime))
+		}
+
+		w, err := rotatefile.NewWriterWith(rotatefile.WithFilepath(filepath.Join(dir, "app.log")), fn)
+		assert.NoErr(t, err)
+		return dir, w
+	}
+	check := func(t *testing.T, dir string, ownNum int) {
+		num := 0
+		for _, name := range own {
+			if fsutil.IsFile(filepath.Join(dir, name)) {
+				num++
+			}
+		}
+		assert.Eq(t, ownNum, num)
+		for _, name := range others {
+			assert.True(t, fsutil.IsFile(filepath.Join(dir, name)), name)
+		}
+	}
+
+	t.Run("by num", func(t *testing.T) {
+		dir, w := newWriter(t, func(c *rotatefile.Config) { c.BackupNum, c.BackupTime = 1, 0 })
+		assert.NoErr(t, w.Clean())
+		assert.NoErr(t, w.Close())
+		check(t, dir, 1)
+	})
+
+	t.Run("by time", func(t *testing.T) {
+		dir, w := newWriter(t, func(c *rotatefile.Config) { c.BackupNum, c.BackupTime = 0, 24 })
+		assert.NoErr(t, w.Clean())
+		assert.NoErr(t, w.Close())
+		check(t, dir, 0)
 	})
 }

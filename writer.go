@@ -564,7 +564,7 @@ func (d *Writer) doClean(skipSeconds ...int) (err error) {
 			oldFiles = append(oldFiles, fsutil.NewFileInfo(fPath, fi))
 		}
 		return nil
-	}, d.buildFilterFns(fileName)...)
+	}, d.buildFilterFns()...)
 
 	gzNum := len(gzFiles)
 	oldNum := len(oldFiles)
@@ -686,18 +686,45 @@ func (d *Writer) buildFilePath(suffix string) string {
 	return fmt.Sprintf("%s/%s", d.fileDir, fileName)
 }
 
-func (d *Writer) buildFilterFns(fileName string) []fsutil.FilterFunc {
-	onlyName := d.onlyName
+// isOwnFile reports whether the file name can be a rotated file of this writer.
+//
+// Other files in the dir can start with the same name, eg: "app-access.log" next to "app.log".
+func (d *Writer) isOwnFile(name string) bool {
+	// the names from a custom func are not known
+	if d.cfg.RenameFunc != nil {
+		return strings.HasPrefix(name, d.onlyName)
+	}
+
+	// eg: "app.log.xx", "app.log.xx.gz"
+	if strings.HasPrefix(name, d.fileName+".") {
+		return true
+	}
+
+	// eg: "app.20260102_1500.log", "app.26010215_894136.log", "app.20260102.log.gz"
+	name = strings.TrimSuffix(name, internal.CompressSuffix)
+	if !strings.HasPrefix(name, d.onlyName+".") || !strings.HasSuffix(name, d.fileExt) {
+		return false
+	}
+
+	// all suffix formats start with 8 digits
+	suffix := name[len(d.onlyName)+1:]
+	if len(suffix) < 8 {
+		return false
+	}
+	for _, c := range suffix[:8] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Writer) buildFilterFns() []fsutil.FilterFunc {
 	filterFns := []fsutil.FilterFunc{
 		fsutil.OnlyFindFile,
 		// filter by name. match pattern like: error.log.* eg: error.log.xx, error.log.xx.gz
 		func(fPath string, ent fs.DirEntry) bool {
-			// ok, _ := path.Match(fileName+".*", ent.Name())
-			if !strings.HasPrefix(ent.Name(), fileName) {
-				// 自定义文件名 eg: error.log -> error.20220423_02.log
-				return strings.HasPrefix(ent.Name(), onlyName)
-			}
-			return true
+			return d.isOwnFile(ent.Name())
 		},
 	}
 
