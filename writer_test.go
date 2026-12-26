@@ -233,3 +233,50 @@ func TestWriter_Clean_otherFiles(t *testing.T) {
 		check(t, dir, 0)
 	})
 }
+
+// Periods without any write should not rotate the file again on the next writes.
+func TestWriter_Rotate_byTimeAfterIdle(t *testing.T) {
+	for _, mode := range []rotatefile.RotateMode{rotatefile.ModeRename, rotatefile.ModeCreate} {
+		t.Run(mode.String(), func(t *testing.T) {
+			dir := t.TempDir()
+			mt := rotatefile.NewMockClock("2026-03-01 08:10:00")
+			w, err := rotatefile.NewWriterWith(func(c *rotatefile.Config) {
+				c.TimeClock = mt
+				c.Filepath = filepath.Join(dir, "idle.log")
+				c.RotateTime = rotatefile.EveryHour
+				c.RotateMode = mode
+			})
+			assert.NoErr(t, err)
+
+			write := func(s string) {
+				_, err := w.WriteString(s)
+				assert.NoErr(t, err)
+			}
+			write("a")
+			mt.Add(6 * time.Hour) // 14:10
+			for i := 0; i < 5; i++ {
+				write("b")
+			}
+			mt.Add(time.Hour) // 15:10
+			write("c")
+			write("d")
+			assert.NoErr(t, w.Close())
+
+			// the line that passes the rotate time is still written to the old file
+			want := map[string]string{
+				"idle.20260301_0800.log": "ab",
+				"idle.20260301_1400.log": "bbbbc",
+			}
+			if mode == rotatefile.ModeCreate {
+				want["idle.20260301_1500.log"] = "d"
+			} else {
+				want["idle.log"] = "d"
+			}
+			got := map[string]string{}
+			for _, file := range fsutil.Glob(filepath.Join(dir, "*")) {
+				got[filepath.Base(file)] = fsutil.ReadString(file)
+			}
+			assert.Eq(t, want, got)
+		})
+	}
+}
