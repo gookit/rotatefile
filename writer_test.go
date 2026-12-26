@@ -295,17 +295,20 @@ func TestWriter_Rotate_everyDayClockChange(t *testing.T) {
 	for name, start := range tests {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			now := start
+			// the background cleaner reads the clock too, so use the concurrency-safe one
+			mt := rotatefile.NewMockClock("2000-01-01 00:00:00")
+			mt.Add(start.Sub(mt.Now()))
+			now := func() time.Time { return mt.Now().In(loc) }
 			w, err := rotatefile.NewWriterWith(func(c *rotatefile.Config) {
-				c.TimeClock = rotatefile.ClockFn(func() time.Time { return now })
+				c.TimeClock = rotatefile.ClockFn(now)
 				c.Filepath = filepath.Join(dir, "day.log")
 				c.RotateTime = rotatefile.EveryDay
 			})
 			assert.NoErr(t, err)
 
 			// write every 30 minutes, for three days.
-			for end := start.AddDate(0, 0, 3); now.Before(end); now = now.Add(30 * time.Minute) {
-				_, err = w.WriteString(now.Format("0102 15:04\n"))
+			for end := start.AddDate(0, 0, 3); now().Before(end); mt.Add(30 * time.Minute) {
+				_, err = w.WriteString(now().Format("0102 15:04\n"))
 				assert.NoErr(t, err)
 			}
 			assert.NoErr(t, w.Close())
