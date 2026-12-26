@@ -280,8 +280,7 @@ func (d *Writer) rotatingByTime() error {
 
 	// calc and storage next rotating time. Skip the periods without any write,
 	// otherwise each of them rotates the file once more on the next writes.
-	interval := time.Duration(d.checkInterval) * time.Second
-	d.nextRotatingAt = d.nextRotatingAt.Add((now.Sub(d.nextRotatingAt)/interval + 1) * interval)
+	d.nextRotatingAt = d.cfg.RotateTime.nextCheckTime(d.nextRotatingAt, now)
 	return err
 }
 
