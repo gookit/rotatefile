@@ -26,6 +26,15 @@ func NewBufIOWriter(w io.Writer) *BufIOWriter {
 	return NewBufIOWriterSize(w, defaultBufSize)
 }
 
+// Reset discards buffered data and directs future writes and Close to dst.
+func (w *BufIOWriter) Reset(dst io.Writer) {
+	if dst == w || dst == &w.Writer {
+		return
+	}
+	w.Writer.Reset(dst)
+	w.writer = dst
+}
+
 // Close implements the io.Closer
 func (w *BufIOWriter) Close() error {
 	if err := w.Flush(); err != nil {

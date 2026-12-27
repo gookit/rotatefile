@@ -68,7 +68,6 @@ func (b *LineWriter) Reset(w io.Writer) {
 	b.n = 0
 	b.wr = w
 	b.err = nil
-	b.buf = b.buf[:0]
 }
 
 // Close implements the io.Closer
