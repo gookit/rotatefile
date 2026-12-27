@@ -64,16 +64,15 @@ func (rt RotateTime) FirstCheckTime(now time.Time) time.Time {
 	case levelMin:
 		// eg: minutes=5
 		minutes := int(interval / 60)
-		nextMin := now.Minute() + minutes
+		// the first minute of the next interval. eg: now.Minute()=37, nextMin=40
+		nextMin := (now.Minute()/minutes + 1) * minutes
 
-		// will rotate at next hour start. eg: now.Minute()=57, nextMin=62.
+		// will rotate at next hour start. eg: now.Minute()=57, minutes=5, nextMin=60.
 		if nextMin >= 60 {
 			return timex.HourStart(now).Add(timex.OneHour)
 		}
 
-		// eg: now.Minute()=37, nextMin=42, will get nextDur=40
-		nextDur := time.Duration(nextMin).Round(time.Duration(minutes))
-		return timex.HourStart(now).Add(nextDur * time.Minute)
+		return timex.HourStart(now).Add(time.Duration(nextMin) * time.Minute)
 	default: // levelSec
 		return now.Add(time.Duration(interval) * time.Second)
 	}

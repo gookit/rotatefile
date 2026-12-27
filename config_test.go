@@ -164,3 +164,31 @@ func TestRotateTime_FirstCheckTime_Round(t *testing.T) {
 	dur = time.Duration(nowMin + logMin)
 	assert.Eq(t, time.Duration(45), dur.Round(time.Duration(logMin)))
 }
+
+func TestRotateTime_FirstCheckTime_minutes(t *testing.T) {
+	// the first check is the start of the next interval, not a rounded one
+	hour := time.Date(2026, 1, 2, 10, 0, 0, 0, time.Local)
+
+	tests := []struct {
+		rt      rotatefile.RotateTime
+		nowMin  int
+		wantMin int
+	}{
+		{rotatefile.Every15Min, 0, 15},
+		{rotatefile.Every15Min, 8, 15},  // was 30
+		{rotatefile.Every15Min, 14, 15}, // was 30
+		{rotatefile.Every15Min, 23, 30}, // was 45
+		{rotatefile.Every15Min, 45, 60},
+		{rotatefile.Every15Min, 59, 60},
+		{rotatefile.Every30Min, 15, 30}, // was 60
+		{rotatefile.Every30Min, 29, 30}, // was 60
+		{rotatefile.Every30Min, 30, 60},
+		{rotatefile.EveryMinute, 41, 42},
+	}
+
+	for _, tt := range tests {
+		now := hour.Add(time.Duration(tt.nowMin)*time.Minute + 30*time.Second)
+		want := hour.Add(time.Duration(tt.wantMin) * time.Minute)
+		assert.Eq(t, want, tt.rt.FirstCheckTime(now), "%s at %s", tt.rt, now.Format("15:04:05"))
+	}
+}
