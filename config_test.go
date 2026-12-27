@@ -145,22 +145,24 @@ func TestRotateTime_String(t *testing.T) {
 	assert.Eq(t, "Every 2 Day", rotatefile.RotateTime(timex.OneDaySec*2).String())
 }
 
-func TestRotateTime_FirstCheckTime_Round(t *testing.T) {
-	// log rotate interval minutes
-	logMin := 5
-
-	// now := timex.Now()
-	// nowMin := now.Minute()
-	nowMin := 37
-	// dur := time.Duration(now.Minute() + min)
-	dur := time.Duration(nowMin + logMin)
-	assert.Eq(t, time.Duration(40), dur.Round(time.Duration(logMin)))
-
-	nowMin = 40
-	dur = time.Duration(nowMin + logMin)
-	assert.Eq(t, time.Duration(45), dur.Round(time.Duration(logMin)))
-
-	nowMin = 41
-	dur = time.Duration(nowMin + logMin)
-	assert.Eq(t, time.Duration(45), dur.Round(time.Duration(logMin)))
+func TestRotateTime_FirstCheckTime_Minutes(t *testing.T) {
+	hour := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		interval, minute, want int
+	}{
+		{5, 37, 40},
+		{5, 39, 40},
+		{5, 40, 45},
+		{5, 41, 45},
+		{15, 14, 15},
+		{30, 16, 30},
+		{30, 59, 60},
+		{7, 55, 56},
+		{7, 56, 60},
+	} {
+		rt := rotatefile.EveryMinute * rotatefile.RotateTime(tt.interval)
+		now := hour.Add(time.Duration(tt.minute) * time.Minute)
+		want := hour.Add(time.Duration(tt.want) * time.Minute)
+		assert.Eq(t, want, rt.FirstCheckTime(now), "interval %d at %v", tt.interval, now)
+	}
 }
