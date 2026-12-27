@@ -3,6 +3,7 @@ package rotatefile_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,6 +278,48 @@ func TestWriter_Rotate_byTimeAfterIdle(t *testing.T) {
 				got[filepath.Base(file)] = fsutil.ReadString(file)
 			}
 			assert.Eq(t, want, got)
+		})
+	}
+}
+
+// A day has 23 or 25 hours when the clocks change, the file should still be
+// rotated at the end of the day.
+func TestWriter_Rotate_everyDayClockChange(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	assert.NoErr(t, err)
+
+	tests := map[string]time.Time{
+		"spring": time.Date(2026, 3, 7, 23, 0, 0, 0, loc),   // clocks change on 03-08
+		"autumn": time.Date(2026, 10, 31, 23, 0, 0, 0, loc), // clocks change on 11-01
+	}
+	for name, start := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			// the background cleaner reads the clock too, so use the concurrency-safe one
+			mt := rotatefile.NewMockClock("2000-01-01 00:00:00")
+			mt.Add(start.Sub(mt.Now()))
+			now := func() time.Time { return mt.Now().In(loc) }
+			w, err := rotatefile.NewWriterWith(func(c *rotatefile.Config) {
+				c.TimeClock = rotatefile.ClockFn(now)
+				c.Filepath = filepath.Join(dir, "day.log")
+				c.RotateTime = rotatefile.EveryDay
+			})
+			assert.NoErr(t, err)
+
+			// write every 30 minutes, for three days.
+			for end := start.AddDate(0, 0, 3); now().Before(end); mt.Add(30 * time.Minute) {
+				_, err = w.WriteString(now().Format("0102 15:04\n"))
+				assert.NoErr(t, err)
+			}
+			assert.NoErr(t, w.Close())
+
+			for i := 1; i < 3; i++ {
+				day := start.AddDate(0, 0, i)
+				text := fsutil.ReadString(filepath.Join(dir, day.Format("day.20060102.log")))
+				// the line that passes the rotate time is still written to the old file
+				assert.StrContains(t, text, day.Format("0102")+" 00:30\n")
+				assert.True(t, strings.HasSuffix(text, day.Format("0102")+" 23:30\n"+day.AddDate(0, 0, 1).Format("0102")+" 00:00\n"))
+			}
 		})
 	}
 }

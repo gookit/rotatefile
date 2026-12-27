@@ -79,6 +79,23 @@ func (rt RotateTime) FirstCheckTime(now time.Time) time.Time {
 	}
 }
 
+// nextCheckTime returns the first check time after now, counted from the last one.
+func (rt RotateTime) nextCheckTime(last, now time.Time) time.Time {
+	// a day has 23 or 25 hours when the clocks change, so step by calendar days
+	// to stay at the end of the day.
+	if rt.level() == levelDay && rt%timex.OneDaySec == 0 {
+		days := int(rt / timex.OneDaySec)
+		next := last
+		for i := 1; !next.After(now); i++ {
+			next = last.AddDate(0, 0, i*days)
+		}
+		return next
+	}
+
+	interval := time.Duration(rt.Interval()) * time.Second
+	return last.Add((now.Sub(last)/interval + 1) * interval)
+}
+
 // level for rotating time
 func (rt RotateTime) level() rotateLevel {
 	switch {
