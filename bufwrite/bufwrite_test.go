@@ -49,6 +49,34 @@ func (w *closeWriter) Write(p []byte) (n int, err error) {
 	return len(p), nil
 }
 
+func TestBufIOWriterResetClosesCurrentWriter(t *testing.T) {
+	old := &closeWriter{errOnClose: true}
+	bw := bufwrite.NewBufIOWriter(old)
+	bw.Reset(&closeWriter{})
+	assert.NoErr(t, bw.Close())
+
+	bw = bufwrite.NewBufIOWriter(&closeWriter{})
+	bw.Reset(&closeWriter{errOnClose: true})
+	assert.Err(t, bw.Close())
+}
+
+func TestLineWriterResetKeepsBuffer(t *testing.T) {
+	var old, next bytes.Buffer
+	bw := bufwrite.NewLineWriterSize(&old, 8)
+	_, err := bw.WriteString("discard")
+	assert.NoErr(t, err)
+
+	bw.Reset(&next)
+	assert.Eq(t, 8, bw.Available())
+	_, err = bw.WriteString("next")
+	assert.NoErr(t, err)
+	assert.Eq(t, 4, bw.Buffered())
+	assert.Eq(t, 0, next.Len())
+	assert.NoErr(t, bw.Flush())
+	assert.Eq(t, "next", next.String())
+	assert.Eq(t, 0, old.Len())
+}
+
 func TestBufIOWriter_Close_error(t *testing.T) {
 	bw := bufwrite.NewBufIOWriterSize(&closeWriter{errOnWrite: true}, 24)
 	_, err := bw.WriteString("hi")
