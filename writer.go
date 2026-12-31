@@ -267,21 +267,29 @@ func (d *Writer) rotatingByTime() error {
 		return nil
 	}
 
-	// generate new file path.
-	// eg: /tmp/error.log => /tmp/error.20220423_1600.log
-	// file := d.cfg.Filepath + "." + d.nextRotatingAt.Format(d.suffixFormat)
-	file := d.buildFilePath(d.nextRotatingAt.Format(d.suffixFormat))
-	if d.cfg.RotateMode == ModeCreate {
-		// ModeCreate keeps every period in its own file: open the file of the
-		// period that starts now (like init does), nothing is renamed.
-		file = d.buildFilePath(now.Format(d.suffixFormat))
-	}
-	err := d.rotatingFile(file, false)
-
 	// calc and storage next rotating time. Skip the periods without any write,
 	// otherwise each of them rotates the file once more on the next writes.
-	d.nextRotatingAt = d.cfg.RotateTime.nextCheckTime(d.nextRotatingAt, now)
-	return err
+	rotatingAt := d.nextRotatingAt
+	d.nextRotatingAt = d.cfg.RotateTime.nextCheckTime(rotatingAt, now)
+
+	// ModeCreate keeps every period in its own file: open the file of the
+	// period that starts now (like init does), nothing is renamed.
+	if d.cfg.RotateMode == ModeCreate {
+		return d.rotatingFile(d.buildFilePath(now.Format(d.suffixFormat)), false)
+	}
+
+	// As in rotatingBySize: check, pick the name and rename under one lock.
+	bakRenameMu.Lock()
+	defer bakRenameMu.Unlock()
+	if switched, err := d.followMovedFile(); switched || err != nil {
+		return err
+	}
+
+	// generate new file path.
+	// eg: /tmp/error.log => /tmp/error.20220423_1600.log
+	file := d.buildFilePath(rotatingAt.Format(d.suffixFormat))
+	// The name can be in use, eg: the hour that repeats when the clocks go back.
+	return d.rotatingFile(uniqueBakPath(file), true)
 }
 
 func (d *Writer) rotatingBySize() error {
@@ -290,14 +298,8 @@ func (d *Writer) rotatingBySize() error {
 	bakRenameMu.Lock()
 	defer bakRenameMu.Unlock()
 
-	// Several processes may append to the same file. When another one has
-	// already rotated it, d.path names a new file: switch to it instead of
-	// renaming that fresh file away a second time.
-	if moved, err := d.pathMovedAway(); err == nil && moved {
-		if err := d.close(false); err != nil {
-			return err
-		}
-		return d.openFile(d.path)
+	if switched, err := d.followMovedFile(); switched || err != nil {
+		return err
 	}
 
 	d.rotateNum++
@@ -345,19 +347,28 @@ var ErrRotateDeferred = errors.New("rotatefile: rotation deferred, the file coul
 var bakRenameMu sync.Mutex
 
 // uniqueBakPath returns path, or path with "_1", "_2"... before the extension
-// when a file of that name already exists.
+// when a file of that name, or its compressed one, already exists.
 func uniqueBakPath(path string) string {
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
+	if !bakPathInUse(path) {
 		return path
 	}
 	ext := filepath.Ext(path)
 	base := strings.TrimSuffix(path, ext)
 	for i := 1; ; i++ {
 		candidate := fmt.Sprintf("%s_%d%s", base, i, ext)
-		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+		if !bakPathInUse(candidate) {
 			return candidate
 		}
 	}
+}
+
+func bakPathInUse(path string) bool {
+	for _, p := range []string{path, path + internal.CompressSuffix} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
 }
 
 // rotateFile closes the syncBuffer's file and starts a new one.
@@ -420,6 +431,20 @@ func (d *Writer) syncWrittenSize() {
 		step = 1
 	}
 	d.nextSizeSync = d.written + step
+}
+
+// followMovedFile switches to the file that d.path names now, when it is not the
+// one this writer holds open. Several processes may append to the same file: when
+// another one has already rotated it, the fresh file must not be renamed away a
+// second time.
+func (d *Writer) followMovedFile() (switched bool, err error) {
+	if moved, err := d.pathMovedAway(); err != nil || !moved {
+		return false, nil
+	}
+	if err = d.close(false); err != nil {
+		return false, err
+	}
+	return true, d.openFile(d.path)
 }
 
 // pathMovedAway reports whether d.path now names another file than the one
