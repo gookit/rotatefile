@@ -176,3 +176,78 @@ func TestWriter_concurrentWriters_loseNoLine(t *testing.T) {
 		assert.Eq(t, 240, strings.Count(readAll(t, dir), "\n"), "round "+mathutil.String(round))
 	}
 }
+
+// The same for a rotation by time: both writers build the same name, so the
+// second one used to replace the rotated file and all lines of the period.
+func TestWriter_sharedFile_rotateByTime(t *testing.T) {
+	dir := t.TempDir()
+	logfile := filepath.Join(dir, "app.log")
+	mt := rotatefile.NewMockClock("2026-10-20 10:20:00")
+	newW := func() *rotatefile.Writer {
+		w, err := rotatefile.NewWriterWith(func(c *rotatefile.Config) {
+			c.Filepath = logfile
+			c.TimeClock = mt
+			c.RotateTime = rotatefile.EveryHour
+		})
+		assert.NoErr(t, err)
+		return w
+	}
+	a, b := newW(), newW()
+	defer a.MustClose()
+	defer b.MustClose()
+
+	write := func(w *rotatefile.Writer, line string) {
+		_, err := w.WriteString(line + "\n")
+		assert.NoErr(t, err)
+	}
+	write(a, "a1")
+	write(b, "b1")
+	mt.Add(time.Hour)
+	write(a, "a2") // a rotates the file
+	write(b, "b2") // b follows to the new file
+	write(a, "a3")
+	write(b, "b3")
+
+	assert.Eq(t, "a1\nb1\na2\nb2\n", fsutil.ReadString(filepath.Join(dir, "app.20261020_1000.log")))
+	assert.Eq(t, "a3\nb3\n", fsutil.ReadString(logfile))
+}
+
+// When the clocks go back an hour repeats, and with it the name of the rotated file.
+func TestWriter_rotateByTime_repeatedHour(t *testing.T) {
+	summer := time.FixedZone("summer", 2*3600)
+	winter := time.FixedZone("winter", 3600)
+
+	for _, compressed := range []bool{false, true} {
+		dir := t.TempDir()
+		now := time.Date(2026, 10, 25, 2, 30, 0, 0, summer)
+		writeHour := func(line string) {
+			w, err := rotatefile.NewWriterWith(func(c *rotatefile.Config) {
+				c.Filepath = filepath.Join(dir, "app.log")
+				c.RotateTime = rotatefile.EveryHour
+				c.TimeClock = rotatefile.ClockFn(func() time.Time { return now })
+				c.BackupNum, c.BackupTime = 0, 0 // no async cleaner, it would read the clock too
+			})
+			assert.NoErr(t, err)
+			_, err = w.WriteString(line)
+			assert.NoErr(t, err)
+			now = now.Add(time.Hour)
+			assert.NoErr(t, w.Rotate())
+			assert.NoErr(t, w.Close())
+		}
+		writeHour("summer time\n")
+
+		rotated := filepath.Join(dir, "app.20261025_0200.log")
+		assert.Eq(t, "summer time\n", fsutil.ReadString(rotated))
+		if compressed {
+			// the cleaner has compressed the first one in the meantime
+			assert.NoErr(t, os.Rename(rotated, rotated+".gz"))
+			rotated += ".gz"
+		}
+
+		now = now.In(winter) // 02:30 again
+		writeHour("winter time\n")
+
+		assert.Eq(t, "summer time\n", fsutil.ReadString(rotated))
+		assert.Eq(t, "winter time\n", fsutil.ReadString(filepath.Join(dir, "app.20261025_0200_1.log")))
+	}
+}
